@@ -1,6 +1,28 @@
 # PLN forward inference with ECAN stimulation
 
-This directory is reserved for the forward ECAN–PLN experiment. The current change documents its scope and execution structure; no runnable integration, controller, or new measurements are included yet. The completed PLN-only benchmark remains in [baseline/](../baseline/README.md).
+This directory contains the first building block for the forward ECAN–PLN experiment: state-preserving PLN batches. ECAN stimulation, attention-based selection, and the scheduling controller are not implemented yet. The completed PLN-only benchmark remains in [baseline/](../baseline/README.md).
+
+## State-preserving batches
+
+Import PeTTa's bundled PLN library, the prepared knowledge, and `batches.metta` in the same interpreter. `Forward.Start` initializes the task and belief pair once. `Forward.Batch` accepts that pair and returns the updated pair; pass its result into the next batch.
+
+```metta
+!(let $initial (Forward.Start (kb))
+   (let $afterFirst (Forward.Batch $initial 5 10 100)
+      (Forward.Batch $afterFirst 5 10 100)))
+```
+
+The two calls allow up to five task selections each, using task and belief limits of 10 and 100. These are illustrative values. `Forward.Batches` applies a tuple of budgets in sequence, for example `(Forward.Batches (Forward.Start (kb)) (5 5) 10 100)`. An empty budget tuple returns the initial state; zero permits no selections; an empty task queue performs no further reasoning. Callers must supply nonnegative integer budgets and valid PLN buffer limits (at least two).
+
+These helpers use the original PLN selection policy. The underlying `SELECTED` trace numbers restart at one in each batch; a future controller must record batch IDs and cumulative actual selections separately. Do not pass this combined trace to the baseline parser, which expects one uninterrupted sequence. Budget totals are limits, not counts of completed work.
+
+Run the integration check from the repository root:
+
+```bash
+python3 -m unittest discover -s experiments/pln/forward/tests -v
+```
+
+Set `PETTA_PATH` for a checkout other than the sibling `PeTTa`. Checks compare selected statements, complete final buffers, and all five answers against uninterrupted PLN, including zero budgets, queue exhaustion, distractors, and small buffers. They use temporary files and do not write experiment outputs.
 
 ## First experiment
 
