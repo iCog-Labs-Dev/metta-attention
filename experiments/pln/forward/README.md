@@ -24,6 +24,27 @@ python3 -m unittest discover -s experiments/pln/forward/tests -v
 
 Set `PETTA_PATH` for a checkout other than the sibling `PeTTa`. Checks compare selected statements, complete final buffers, and all five answers against uninterrupted PLN, including zero budgets, queue exhaustion, distractors, and small buffers. They use temporary files and do not write experiment outputs.
 
+## Preparing the knowledge
+
+Use the same case IDs and distractor recipe as the baseline. From the repository root:
+
+```bash
+python3 experiments/pln/forward/prepare_case.py --case-id smokes_noise_24 --order-seed 17 --output experiments/output/pln/forward/prepared_noise24_order17
+```
+
+Choose a new output directory for each preparation. Existing directories are refused. This command prepares input only; it does not launch PLN or ECAN.
+
+| Generated file | Purpose |
+| --- | --- |
+| `case.metta` | The exact baseline-generated knowledge, ready to import into PeTTa |
+| `knowledge.json` | Case counts, input order seed, source and generated-file hashes, and the person-to-input-evidence index |
+
+The five cases remain original Smokes, rules-only, and 6/24/96 distractor facts. The latter add 1/4/16 hobby facts per person, plus the same two hobby inference rules. No new distractor levels or truth values are introduced.
+
+The index records exact occurrences of person symbols inside input logical terms. Anna initially maps to evidence IDs 3, 4, 5, and 9, plus her hobby facts in augmented cases. A friendship statement can belong to both people. General rules using variables have no named person and are listed separately; they are still present in `case.metta`. Zero-strength statements are also retained: this index describes occurrence, not positive friendship or community membership.
+
+This index is preparation for the attention mapping. It neither builds ECAN links nor assigns attention scores. The controller will need to map derived statements as reasoning proceeds and define how general rules participate. Evaluation questions and relevant-evidence annotations are not read by the preparer.
+
 ## First experiment
 
 Start by stimulating one Smokes person at a time in a continuing reasoning session. Keep the session's state when switching to the next person. This makes the attention changes easier to inspect before extending the experiment to communities selected from the friendship graph.
