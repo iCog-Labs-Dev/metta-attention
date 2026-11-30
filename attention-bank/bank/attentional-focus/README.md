@@ -18,6 +18,10 @@ minimum replaces one minimum-STI entry. If several entries share that minimum,
 the first matching entry is replaced; the other tied entries remain in focus.
 An incoming atom with equal STI does not displace an existing entry.
 
+`updateAf` uses a shared mutex so concurrent callers perform the membership
+check, replacement, and minimum-STI refresh as one update. This prevents a
+caller from selecting an entry using a minimum that another caller has changed.
+
 Leaving the focus does not erase an atom's attention value. Updating an atom
 already in the focus changes its recorded STI without adding a duplicate.
 The focus is maintained incrementally; it is not a fresh global top-k sort
