@@ -1,0 +1,17 @@
+{
+  "case_id": "smokes_seed",
+  "condition": "ecan_guided",
+  "max_steps": 100,
+  "task_queue_size": 512,
+  "belief_queue_size": 1024,
+  "order_seed": 17,
+  "batch_size": 5,
+  "batches_per_person": 1,
+  "person_order": ["Anna", "Bob", "Edward", "Frank", "Gary", "Helen"],
+  "stimulus": 1.0,
+  "focus_size": 10,
+  "diffusion_rounds": 1,
+  "exploration_every": 5,
+  "trace_mode": "detailed",
+  "timeout_seconds": 120
+}
