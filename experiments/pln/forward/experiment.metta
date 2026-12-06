@@ -1,0 +1,22 @@
+(= (Forward.SelectTask $tasks)
+    (eval (Forward.PickAndRecord $tasks)))
+
+(= (Forward.Observe $selected $tasks $beliefs $derived)
+    (eval (Forward.RecordStep $selected $tasks $beliefs $derived)))
+
+
+!(callPredicate (Predicate (use_module (argv 5))))
+!(import_prolog_function Baseline.Canonical)
+!(import! &self (library lib_import))
+!(assertaPredicate (Predicate (library_path (argv 1))))
+!(import! &self (library metta-attention experiments/pln/forward/forward_state.py))
+!(py-call (forward_state.configure (argv 6)))
+!(import! &self (argv 2))
+!(import! &self (argv 4))
+!(import! &self ecan)
+!(import! &self controller)
+!(import! &self (argv 3))
+!(updateAttentionParam MAX_AF_SIZE (Forward.FocusSize))
+!(updateAttentionParam HEBBIAN_MAX_ALLOCATION_PERCENTAGE 0.0)
+!(updateAttentionParam TOPK 1.0)
+!(once (Forward.Run (kb)))

@@ -1,7 +1,7 @@
 # PLN experiments
 
-[baseline/](baseline/README.md) contains the PLN-only Smokes benchmark: cases, configurations, runners, metrics, and tests. See its README for setup, run commands, and the seven-file matrix output format.
+[baseline/](baseline/README.md) contains the PLN-only Smokes benchmark: cases, configurations, runners, metrics, and tests. See its README for setup, commands, and the seven-file baseline matrix output.
 
-Generated baseline output belongs in `experiments/output/pln/baseline/`. The parent output directory's `.gitignore` excludes generated data from version control.
+[forward/](forward/README.md) contains persistent forward reasoning with ECAN, starting with scheduled person-by-person stimulation and AF diffusion. It reuses the baseline cases and compares ordinary PLN, an ECAN shadow control, and attention-guided selection. See its README for the mapping, selection policy, controls, commands, and eight-file comparison output. Community and backward-informed experiments remain follow-up work.
 
-Future ECAN–PLN integration work will live beside `baseline/` and reuse its evaluation cases and metric definitions for matched comparisons.
+Generated data belongs in `experiments/output/pln/baseline/` or `experiments/output/pln/forward/` and is excluded from version control. Each run uses a new destination and preserves existing outputs. Forward sessions retain reasoning and attention state across batches; their matched controls use the same continuing-session policy.
