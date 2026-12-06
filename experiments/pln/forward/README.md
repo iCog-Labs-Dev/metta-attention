@@ -1,113 +1,164 @@
-# PLN forward inference with ECAN stimulation
+# Person-by-person ECAN–PLN forward experiment
 
-This directory contains the first building block for the forward ECAN–PLN experiment: state-preserving PLN batches. ECAN stimulation, attention-based selection, and the scheduling controller are not implemented yet. The completed PLN-only benchmark remains in [baseline/](../baseline/README.md).
+This experiment stimulates one Smokes person at a time and uses ECAN's attentional focus (AF) to prioritize pending PLN statements. It continues the same reasoning and attention state across batches. Questions measure the answers; they do not choose whom to stimulate or which statement to select.
 
-## State-preserving batches
+This experiment requires focus replacement to evict one minimum-STI entry when several entries tie. The accompanying ECAN regression test covers that behavior; removing every tied entry can empty focus slots and distort the comparison.
 
-Import PeTTa's bundled PLN library, the prepared knowledge, and `batches.metta` in the same interpreter. `Forward.Start` initializes the task and belief pair once. `Forward.Batch` accepts that pair and returns the updated pair; pass its result into the next batch.
+The first profile uses the existing attention bank and `AFImportanceDiffusionAgent`. It excludes rent, Hebbian learning, forgetting, whole-space diffusion, and fluid transport. This is a controlled integration experiment, not a claim that this profile is optimal or that attention necessarily saves work. Community selection and backward-informed stimulation are subsequent experiments.
 
-```metta
-!(let $initial (Forward.Start (kb))
-   (let $afterFirst (Forward.Batch $initial 5 10 100)
-      (Forward.Batch $afterFirst 5 10 100)))
+## Run
+
+Use the repository's PeTTa setup described in the [main README](../../../README.md). PeTTa normally sits beside `metta-attention`; `--petta /path/to/PeTTa` selects another checkout. The runner uses Python's standard library and PeTTa's Python bridge; it does not require SciPy or a fluid solver. `swipl` must be on PATH. The PLN file must match the version recorded by the baseline's `cases/provenance.json`; a mismatch fails before reasoning so that scheduler changes can be reviewed.
+
+From the `metta-attention` root, run one Smokes session to check the setup:
+
+```bash
+python3 experiments/pln/forward/run_forward.py
 ```
 
-The two calls allow up to five task selections each, using task and belief limits of 10 and 100. These are illustrative values. `Forward.Batches` applies a tuple of budgets in sequence, for example `(Forward.Batches (Forward.Start (kb)) (5 5) 10 100)`. An empty budget tuple returns the initial state; zero permits no selections; an empty task queue performs no further reasoning. Callers must supply nonnegative integer budgets and valid PLN buffer limits (at least two).
+Run the main comparison across PLN alone, ECAN shadow, and ECAN-guided selection:
 
-These helpers use the original PLN selection policy. The underlying `SELECTED` trace numbers restart at one in each batch; a future controller must record batch IDs and cumulative actual selections separately. Do not pass this combined trace to the baseline parser, which expects one uninterrupted sequence. Budget totals are limits, not counts of completed work.
+```bash
+python3 experiments/pln/forward/run_matrix.py
+```
 
-Run the integration check from the repository root:
+Both commands create a new directory under `experiments/output/pln/forward/`. Single runs accept `--output-root` and `--run-id`; matrices accept `--output`. Existing destinations are refused. Generated data is ignored by Git. A single run does not overwrite a matrix or baseline output.
+
+Run tests:
 
 ```bash
 python3 -m unittest discover -s experiments/pln/forward/tests -v
 ```
 
-Set `PETTA_PATH` for a checkout other than the sibling `PeTTa`. Checks compare selected statements, complete final buffers, and all five answers against uninterrupted PLN, including zero budgets, queue exhaustion, distractors, and small buffers. They use temporary files and do not write experiment outputs.
+Tests use temporary directories. Set `PETTA_PATH` for a nondefault checkout. PeTTa-dependent tests are skipped when that checkout is absent, so check the test summary when validating an installation.
 
-## Preparing the knowledge
+## Execution and files
 
-Use the same case IDs and distractor recipe as the baseline. From the repository root:
+| File | Responsibility and caller |
+| --- | --- |
+| `configs/smoke.json` | Settings for one guided session; read by `run_forward.py` |
+| `configs/matrix.json` | Cases, budgets, orders, controls, and repetitions; read by `run_matrix.py` |
+| `prepare_case.py` | Reuses the baseline case builder and records source hashes and the person-to-input-evidence index; called by `run_forward.execute()` |
+| `run_forward.py` | Checks configuration and library version, prepares input and a local PLN adapter, launches PeTTa, validates its events, and writes CSV files |
+| `experiment.metta` | Permanent PeTTa entry point; imports the generated case/configuration/PLN adapter, initializes ECAN parameters, and starts the controller |
+| `controller.metta` | Selects pending statements, executes bounded PLN steps, and sequences continuing batches |
+| `ecan.metta` | Imports the existing ECAN components, registers the graph, stimulates a person, runs diffusion, and reads attention values |
+| `forward_state.py` | Python bookkeeping called from MeTTa: stable statement IDs, person membership, fixed schedule, evaluation, and structured output |
+| `run_matrix.py` | Runs matched trials, checks repeatability and controls, collects compact output, and verifies it before cleaning its temporary workspace |
+| `batches.metta` | Small independent batch helpers from the initial scaffold; used by `test_batches.py` to compare uninterrupted and resumed PLN. The instrumented controller has its own per-step loop |
+| `tests/` | Real PeTTa integration checks and checks for mapping, configuration, provenance, output validation, and preservation |
 
-```bash
-python3 experiments/pln/forward/prepare_case.py --case-id smokes_noise_24 --order-seed 17 --output experiments/output/pln/forward/prepared_noise24_order17
+The experiment disables the legacy `write_csv_wrapper` hook and records its own attention snapshots, so ECAN updates do not overwrite the existing experiment logger's files.
+
+The baseline's `state_snapshot.prolog` is reused to copy and name variables without binding the live PLN state. This allows Python to identify a sentence consistently when PeTTa gives its variables different internal names. PLN reasoning, truth-value calculations, ECAN stimulation, diffusion, and selection remain in MeTTa; Python provides preparation, bookkeeping, and measurement.
+
+### Generated input and the PLN adapter
+
+`prepare_case()` writes `case.metta` containing `(kb)` and `knowledge.json` recording the exact case and membership index. `run_forward.py` writes `config.metta`, `settings.json`, and `adapted_pln.metta`, then passes their absolute paths to `experiment.metta`.
+
+The adapter is a checked copy of PeTTa's bundled `lib/lib_pln.metta`. Two expressions change: the next-task selector calls `Forward.SelectTask`, and the existing trace expression calls `Forward.Observe`. The imported library in the PeTTa checkout is never edited. The adapter preserves inference rules, evidence overlap checks, truth-value formulas, and buffer pruning. Generated copies retain the original library text; source and adapted hashes are recorded.
+
+`PLN.Derive` receives a one-selection budget inside each controller step. A batch runs up to `batch_size` such steps before attention is updated again. Calling the original derivation with the returned tasks and beliefs preserves pending work; the knowledge base is not reinserted. If the task queue empties, the run stops rather than inventing more work to finish a schedule.
+
+## Connecting people to statements
+
+Every distinct complete PLN sentence receives a ground ECAN atom such as `pln_stmt_9`. Its identity includes its logical term, strength/confidence, and evidence IDs. Two versions with different truth values or evidence are therefore distinct. Variable names are normalized within each sentence.
+
+A person is connected directly to each statement whose logical term contains that exact person's symbol. For example:
+
+```text
+Anna <--> statement: Anna smokes
+Anna <--> statement: Anna is friends with Bob <--> Bob
+Anna <--> statement: Anna has hobby 1
 ```
 
-Choose a new output directory for each preparation. Existing directories are refused. This command prepares input only; it does not launch PLN or ECAN.
+These are ECAN adjacency connections, not additional PLN premises. The original friendship direction and truth values stay in PLN. Even a zero-strength friendship has person membership: membership describes the sentence's subject matter, not a positive claim that the friendship holds. Hobby distractors are deliberately connected by the same policy; expected relevance labels are never used to exclude them.
 
-| Generated file | Purpose |
+The direct adjacency avoids an extra intermediate link atom receiving the first diffusion transfer instead of the statement. A small integration test verifies this distinction with the real diffusion agent.
+
+At each batch boundary, tasks and beliefs are registered and the adjacency space is refreshed. Previously registered statements and their attention remain, including statements no longer in the buffers. Derived statements become diffusion targets at the next boundary. General rules containing variables but no named person have no person edge; they remain available as premises and may be selected through exploration or fallback. Unseen statement IDs have zero importance until attention reaches them.
+
+## Attention and task selection
+
+The order is always:
+
+1. Register statements from the continuing PLN state.
+2. Stimulate the scheduled person through the attention bank.
+3. Finish the configured AF diffusion rounds.
+4. Record attention, then execute the bounded PLN batch.
+5. Preserve state and advance the schedule.
+
+Agents are not launched concurrently. They share attention values, funds, and focus membership, so changing their order can change the result. The controller runs each phase once before the next phase reads the state. `fluid-main` is the source branch; it does not mean the fluid solver is enabled.
+
+This profile sets `TOPK=1.0` so all current AF sources can diffuse, and `HEBBIAN_MAX_ALLOCATION_PERCENTAGE=0.0` because no Hebbian links are used. Other bank/diffusion defaults come from `attention/AttentionParam.metta`, whose source hash is recorded.
+
+The default schedule is Anna, Bob, Edward, Frank, Gary, Helen, repeated as necessary. Each receives one batch of five selections before the next person. Switching stops the previous person's recurring stimulus but does not erase their importance. The stimulus is 1 per batch; ECAN's wage mechanism determines the STI supplied. Record `actual_sti_added` rather than interpreting stimulus units as STI. The current defaults initially convert 1 stimulus into 20 STI.
+
+An eligible focused statement must be both in ECAN's actual AF and have positive STI. This avoids treating a zero-STI AF entry as an attention recommendation. The experiment does not replace ECAN's focus maintenance with a global top-k sort.
+
+For `ecan_guided`, four selection slots out of five prefer eligible focused pending statements, ordered by STI, then confidence, then their current buffer order. Every fifth cumulative slot selects the first pending statement outside that effective focus. If the required pool is empty, selection falls back to PLN's highest-confidence choice. A selection still scans the original belief buffer using PLN's rules. AF prioritizes pending tasks; it does not restrict every premise scan or assert a new fact.
+
+| Condition | Attention phase | Next pending task |
+| --- | --- | --- |
+| `pln_only` | None | Original PLN confidence selector |
+| `ecan_shadow` | Same stimulation and diffusion as guided | Original PLN confidence selector |
+| `ecan_guided` | Same stimulation and diffusion as shadow | AF/STI preference with exploration and fallback |
+
+PLN-only provides the reasoning reference. Shadow runs the same ECAN update as guided mode while choosing tasks by confidence, so it checks that attention updates alone preserve the PLN trace, final buffers, and answers. Comparing guided with PLN-only measures the full attention-guided selection policy, including its exploration slots.
+
+## Cases, budgets, and repetitions
+
+The same five baseline cases are reused: original Smokes; original plus two hobby rules; and those rules plus 6, 24, or 96 hobby facts. Those levels mean 1, 4, or 16 additional facts per person. They were selected before ECAN evaluation and are not tuned to favor this selector. Initial statement counts are 10, 12, 18, 36, and 108.
+
+The default matrix contains 90 cells: 5 cases × 3 step limits (10, 100, 500) × 2 person orders × 3 conditions. It fixes input-order seed 17 and roomy buffers of 512 tasks and 1024 beliefs. Reverse person order checks dependence on who receives attention first. The baseline's hash ordering keeps the relative order of shared input facts unchanged as distractors are added. Small buffers and input-order seed 41 are additionally exercised by integration tests; they are not part of this default matrix.
+
+To repeat a saved matrix configuration, save its `matrix.json` `specification` object as a JSON file and pass that file with `--config`.
+
+Each cell has one detailed run, one warm-up, and three timed repetitions: 450 fresh PeTTa processes. State persists across batches within a process, not between repetitions. Detailed mode records before-step work counts and checks answer availability after every selection. Timing mode omits those expensive snapshots and per-step answer checks, but still records selections and attention. It is reduced instrumentation, not an uninstrumented production timing.
+
+Warm-up output is retained but excluded from timing summaries. It reduces sensitivity to filesystem/import caches; it cannot preserve a process that is restarted for each trial. Report the median and range of the three timed runs. All repeats must match their observed run's selected statements, final buffers, final answers, and attention snapshots. Timing is machine-dependent and should be reproduced locally.
+
+## Output and measurements
+
+A single run preserves its generated inputs, settings, stdout/stderr, final state, statement registry, and five CSV tables for inspection. A matrix has eight compact files:
+
+| File | What it records |
 | --- | --- |
-| `case.metta` | The exact baseline-generated knowledge, ready to import into PeTTa |
-| `knowledge.json` | Case counts, input order seed, source and generated-file hashes, and the person-to-input-evidence index |
+| `matrix.json` | Matrix specification, source hashes, environment, questions, execution profile, completion status, and temporary-workspace location |
+| `summary.json` | Observed measurements and answers per cell; timing medians/ranges; repeatability, control, and compaction checks |
+| `trials.jsonl` | One JSON record per trial: cell/phase/configuration, knowledge provenance, reasoning and attention fingerprints; observed runs also retain full final buffers and statement-ID mappings |
+| `runs.csv` | One row per trial: condition/case/budget, status, total selections, remaining tasks/beliefs, dispatcher calls, batch count, timings, stop reason, and state/trace fingerprints |
+| `query_results.csv` | Five answers per trial: availability, strength/confidence, evidence IDs, first-answer step in observed runs, and annotated-evidence coverage |
+| `task_trace.csv` | Observed selections: cumulative step/batch/person, selected sentence and evidence, STI/AF status, selection reason, buffer sizes, dispatcher calls, and generated sentence counts |
+| `batches.csv` | Observed batch boundaries, scheduled person, requested versus actual selections, attention-update time, and PLN-loop time |
+| `attention.csv` | Observed attention snapshots after diffusion: per-atom STI/LTI and actual AF membership, supplied stimulus, actual STI supplied, bank funds, and registered-statement count |
 
-The five cases remain original Smokes, rules-only, and 6/24/96 distractor facts. The latter add 1/4/16 hobby facts per person, plus the same two hobby inference rules. No new distractor levels or truth values are introduced.
+Run IDs are unique within their output directory. Include the matrix directory when combining records from separate collections.
 
-The index records exact occurrences of person symbols inside input logical terms. Anna initially maps to evidence IDs 3, 4, 5, and 9, plus her hobby facts in augmented cases. A friendship statement can belong to both people. General rules using variables have no named person and are listed separately; they are still present in `case.metta`. Zero-strength statements are also retained: this index describes occurrence, not positive friendship or community membership.
+Timed and warm-up task/attention rows are omitted from compact CSVs only after checking that they match the observed trial. All their run and answer rows remain. The collector rereads every compact table and trial record and checks row counts and hashes before removing its own temporary workspace. Incomplete or inconsistent matrices retain that workspace for diagnosis. Existing experiment outputs are never cleaned by these commands; there are no ZIP archives.
 
-This index is preparation for the attention mapping. It neither builds ECAN links nor assigns attention scores. The controller will need to map derived statements as reasoning proceeds and define how general rules participate. Evaluation questions and relevant-evidence annotations are not read by the preparer.
+Use these measurements to assess the integration:
 
-## First experiment
-
-Start by stimulating one Smokes person at a time in a continuing reasoning session. Keep the session's state when switching to the next person. This makes the attention changes easier to inspect before extending the experiment to communities selected from the friendship graph.
-
-Individual stimulation checks the integration. It does not establish whether stimulating communities is better than stimulating random groups.
-
-The schedule must be fixed before the run and must not consult evaluation answers or relevant-evidence annotations. Switch after the configured number of batches, rather than after a successful answer or a confidence increase.
-
-## Execution structure
-
-1. Prepare the selected Smokes case and initialize PLN tasks and beliefs once.
-2. Build the mapping between people, PLN statements, and the connections ECAN uses for spreading attention.
-3. Select the scheduled person and supply that batch's stimulus through the attention bank.
-4. Run the configured attention updates, initially excluding forgetting, and record the resulting attention and attentional focus (AF).
-5. Run a bounded PLN batch, giving focused pending statements priority while retaining opportunities outside AF.
-6. Keep the updated state and repeat. At the scheduled boundary, stop the previous person's recurring stimulus and start stimulating the next person.
-
-A batch is a bounded number of PLN task selections between attention updates. One selection may trigger multiple inference attempts and conclusions. Batch sizes and the number of batches per person still need to be chosen.
-
-Switching people stops recurring stimulation; it does not erase existing importance. Newly derived statements must also be included in the documented attention mapping as reasoning continues.
-
-| State | What happens between batches and person switches |
+| Question | Fields and interpretation |
 | --- | --- |
-| Pending PLN tasks | Continue with the remaining and newly generated tasks |
-| PLN beliefs | Retain premises and conclusions, subject to the configured buffer policy |
-| Evidence stamps and truth values | Preserve PLN's evidence handling and truth-value calculations |
-| ECAN attention values | Carry forward importance rather than resetting it |
-| Learned attention associations | Preserve any associations created by the configured agents |
+| Does an answer arrive sooner? | `query_results.first_answer_step` measures the first positive-confidence answer, not necessarily the final or reference answer; 0 means present in the input. Empty means not reached, or not measured in timing mode; distinguish using the trial's mode and answer availability |
+| Are answers retained under tight budgets? | `answer_found`, `answer_strength`, `answer_confidence`, `answer_evidence_ids`; compare the same case/budget and a generous-budget PLN reference |
+| Is less reasoning work needed? | `runs.selected_task_count` and `rule_attempt_count`, or prefix sums in `task_trace` up to a first answer |
+| Is ECAN faster after its costs? | Timed `total_elapsed_ms`; also inspect `ecan_elapsed_ms` and `pln_elapsed_ms`. Fewer steps alone do not prove lower runtime |
+| Does attention guide the intended work? | `task_trace.reason`, `sti`, `in_focus`, `person`, and `attention.csv`, joined to the statement registry |
+| Are useful premises missed? | Compare annotated-evidence coverage with selected statements and final answer evidence, including missed/late answers and schedule direction |
+| Does old attention persist or interfere? | Follow the same atom across attention snapshots and person switches; absence of forgetting makes this a persistence/interference experiment |
 
-Do not call the baseline's fresh-process runner for each batch: doing so would lose the continuing session. A separate trial may start fresh, but batches within that trial share state.
+`task_trace.in_focus` reports eligibility (actual AF membership and positive STI), while `attention.in_focus` reports raw AF membership, which may include zero-STI atoms.
 
-## Attention and inference
+`rule_attempt_count` preserves the baseline's name and definition: it counts dispatcher invocations, not individual rule clauses or successful matches. Each selection makes two binary dispatches per belief with disjoint evidence and one unary dispatch. `derived_sentence_count` counts generated results before pruning; `new_unique_derived_sentence_count` counts distinct complete sentences not generated or initially present earlier in the session.
 
-ECAN influences the order in which PLN examines pending statements. PLN's inference rules, truth-value formulas, and evidence checks remain responsible for deriving conclusions. Attention is not additional evidence.
+`relevant_facts_available` counts annotated evidence IDs available in the input knowledge, not necessarily still retained in the final belief buffer. `relevant_facts_selected` counts annotated evidence IDs carried by selected statements, including derived statements. It does not prove that a particular premise was matched in an inference. `relevant_facts_in_answer` counts annotated IDs in the selected answer's evidence stamp. These annotations describe sufficient paths, not all possible proofs. `verified_answer_status` remains `unknown`; agreement with PLN's generous-budget result is a benchmark comparison, not independent scientific ground truth. An unavailable Helen answer is not an assertion that Helen has no cancer.
 
-The exact selection policy is still to be defined. The initial design prioritizes focused tasks and retains exploration outside AF. It does not require discarding belief premises outside AF. Strict filtering is a separate comparison.
+Total runtime starts immediately before launching PeTTa and ends after parsing and validating its output. It includes imports, reasoning, attention, and remaining instrumentation, but excludes input preparation and CSV writing. ECAN phase time includes graph registration, stimulation, and diffusion; it excludes serialization of the attention snapshot. PLN phase time includes selection and enabled observers. These phase times therefore need not add up to total elapsed time.
 
-Person attention alone does not guarantee relevance. Anna's smoking statements and hobby distractors both mention Anna. The mapping must not use evaluation labels to favor the expected evidence; record whether irrelevant statements also receive attention and computation.
+## Limits of this experiment
 
-## File and data boundaries
+Person membership alone cannot distinguish Anna's relevant medical relationships from Anna's irrelevant hobbies. Diffusion may spread attention to both. General rules have no direct person anchor; focus is bounded; retained processed statements compete for importance; and premise scans remain unrestricted. Any of these can make guided reasoning slower or delay an answer. Report those outcomes alongside improvements.
 
-Keep the new controller, attention mapping, task-selection policy, experiment configurations, and their tests under `experiments/pln/forward/` as they are implemented. Prefer MeTTa for reasoning and attention control, with Python for launching experiments and collecting records where needed.
-
-Reuse the existing [cases](../baseline/cases/) and [metric definitions](../baseline/schemas/metrics.json) for matched comparisons. Add new scenarios here when the baseline cases do not cover the experiment. Keep PeTTa's source library unchanged on disk and document any experiment-specific adaptation.
-
-Generated runs will belong in `experiments/output/pln/forward/<run_id>/`, already covered by the PLN output ignore rule. No generated output is part of this structural change.
-
-## Implementation sequence
-
-1. Add bounded PLN batches that preserve state. Check the same task order, final buffers, and answers against uninterrupted PLN at the same total task-selection budget, with attention disabled.
-2. Add the person-to-statement mapping and inspect stimulation, importance changes, and AF membership before allowing attention to change task selection.
-3. Add the documented selection policy and a persistent controller for the person schedule. Record batch and switch boundaries alongside reasoning and attention traces.
-4. Compare the integrated run with a matching PLN-only continuing session, including increasing distractors and ECAN overhead in runtime measurements.
-5. Extend to friendship communities and equal-budget random groups. Define grouping and the treatment of zero-strength friendship statements explicitly while preserving PLN relationship direction.
-
-Backward-informed stimulation and fluid-guidance comparisons follow separately. The current PeTTa `PLN.Query` does not supply the backward search required for that configuration.
-
-## Decisions before the first runnable experiment
-
-- Person order, total selection budget, selections per batch, and batches per person.
-- Stimulus budget, initial attention settings, selected agents, and their execution order.
-- The person-to-statement mapping, including general rules and newly derived statements.
-- How AF and STI influence task selection, tie-breaking, and exploration outside AF.
-- Buffer limits and records needed to compare retained state, useful evidence, first-answer steps, inference effort, and runtime.
-
-Record these choices in versioned configurations when they are settled. Do not interpret example values from discussion as fixed experimental settings.
+The main comparison uses a five-step batch, one diffusion round, AF capacity 10, and one exploration slot in five. The results describe this configuration. Community grouping, random-group comparisons, backward search, new-evidence injection, strict filtering, rent, and Hebbian learning remain separate studies.
