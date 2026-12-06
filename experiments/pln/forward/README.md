@@ -45,7 +45,7 @@ Tests use temporary directories. Set `PETTA_PATH` for a nondefault checkout. PeT
 | `ecan.metta` | Imports the existing ECAN components, registers the graph, stimulates a person, runs diffusion, and reads attention values |
 | `forward_state.py` | Python bookkeeping called from MeTTa: stable statement IDs, person membership, fixed schedule, evaluation, and structured output |
 | `run_matrix.py` | Runs matched trials, checks repeatability and controls, collects compact output, and verifies it before cleaning its temporary workspace |
-| `batches.metta` | Small independent batch helpers from the initial scaffold; used by `test_batches.py` to compare uninterrupted and resumed PLN. The instrumented controller has its own per-step loop |
+| `batches.metta` | Standalone helpers for resuming PLN from saved task and belief buffers. The forward experiment runs its batches through `controller.metta` |
 | `tests/` | Real PeTTa integration checks and checks for mapping, configuration, provenance, output validation, and preservation |
 
 The experiment disables the legacy `write_csv_wrapper` hook and records its own attention snapshots, so ECAN updates do not overwrite the existing experiment logger's files.
@@ -135,7 +135,7 @@ A single run preserves its generated inputs, settings, stdout/stderr, final stat
 
 Run IDs are unique within their output directory. Include the matrix directory when combining records from separate collections.
 
-Timed and warm-up task/attention rows are omitted from compact CSVs only after checking that they match the observed trial. All their run and answer rows remain. The collector rereads every compact table and trial record and checks row counts and hashes before removing its own temporary workspace. Incomplete or inconsistent matrices retain that workspace for diagnosis. Existing experiment outputs are never cleaned by these commands; there are no ZIP archives.
+For each warm-up and timed run, the matrix checks that the selected statement sequence, final task and belief buffers, final answers, and attention snapshots match the observed run. The compact output keeps run and answer rows for every trial and detailed traces for the observed trials. The collector rereads every compact table and trial record and checks row counts and hashes before removing its own temporary workspace. Incomplete or inconsistent matrices retain that workspace for diagnosis.
 
 Use these measurements to assess the integration:
 
