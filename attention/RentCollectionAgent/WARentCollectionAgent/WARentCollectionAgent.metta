@@ -27,8 +27,6 @@
                ($ltiAtomRent (getAttentionParam StartingAtomLtiRent))
                ($scaledSTIRent (* $stiAtomRent $elapsedTime))
                ($scaledLTIRent (* $ltiAtomRent  $elapsedTime))
-               ($updateScaledSTIRent (updateAttentionParam StartingAtomStiRent $scaledSTIRent))
-               ($updateScaledLTIRent (updateAttentionParam StartingAtomLtiRent $scaledLTIRent))
                ($stistartRent (calculateStiRent $scaledSTIRent))
                ($ltistartRent (calculateLtiRent $scaledLTIRent))
                ($stiRent (min-atom ($stistartRent $sti)))
