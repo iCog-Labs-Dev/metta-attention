@@ -29,8 +29,8 @@ def read_rows(path):
 def cells(spec):
     fields = {'case_ids', 'max_steps', 'order_seeds', 'person_orders', 'conditions',
               'timed_repetitions', 'warmup', 'settings'}
-    if set(spec) != fields:
-        raise ValueError(f'Matrix requires exactly these fields: {sorted(fields)}')
+    if fields - set(spec) or set(spec) - fields - {'rent_modes'}:
+        raise ValueError(f'Matrix requires {sorted(fields)} with optional rent_modes')
     if type(spec['timed_repetitions']) is not int or spec['timed_repetitions'] < 1 or type(spec['warmup']) is not bool:
         raise ValueError('A matrix requires positive timed_repetitions and boolean warmup')
     axes = ('case_ids', 'max_steps', 'order_seeds', 'person_orders', 'conditions')
@@ -39,12 +39,20 @@ def cells(spec):
         if not isinstance(values, list) or not values or len({canonical(v) for v in values}) != len(values):
             raise ValueError(f'{axis} must be a nonempty list with unique entries')
     permitted = set(DEFAULT) - {'case_id', 'max_steps', 'order_seed', 'person_order', 'condition', 'trace_mode'}
+    rent_modes = spec.get('rent_modes', [None])
+    if 'rent_modes' in spec:
+        permitted.remove('rent_enabled')
+        if (not isinstance(rent_modes, list) or not rent_modes or
+                any(type(mode) is not bool for mode in rent_modes) or len(set(rent_modes)) != len(rent_modes)):
+            raise ValueError('rent_modes must be a nonempty list of distinct booleans')
     if not isinstance(spec['settings'], dict) or set(spec['settings']) - permitted:
         raise ValueError('Matrix settings cannot override its axes or trace mode')
     result = []
-    for case, budget, seed, order, condition in itertools.product(*(spec[a] for a in axes)):
+    for case, budget, seed, order, condition, rent in itertools.product(*(spec[a] for a in axes), rent_modes):
         config = {**spec['settings'], 'case_id': case, 'max_steps': budget, 'order_seed': seed,
                   'person_order': order, 'condition': condition, 'trace_mode': 'detailed'}
+        if rent is not None:
+            config['rent_enabled'] = rent
         validate(config)
         result.append(config)
     return result
@@ -127,6 +135,9 @@ def run_matrix(spec, output, petta):
                 'agents': ['AFImportanceDiffusionAgent'],
                 'sequence': ['register statements', 'stimulate person', 'AF diffusion', 'PLN batch'],
                 'timing_scope': 'Fresh-process launch through validated result parsing; includes ECAN, instrumentation and imports, excludes CSV writing and input preparation.'}
+    if any(config.get('rent_enabled') and config['condition'] != 'pln_only' for config in configurations):
+        manifest['agents'].append('AFRentCollectionAgent2')
+        manifest['sequence'].insert(1, 'check STI rent when enabled')
     (output / 'matrix.json').write_text(json.dumps(manifest, indent=2) + '\n')
     collector = Collector(output)
     summaries, controls = [], {}

@@ -33,7 +33,9 @@ class ConfigurationTests(unittest.TestCase):
     def test_invalid_configuration(self):
         for change in ({'batch_size': 0}, {'exploration_every': 1}, {'stimulus': float('nan')},
                        {'focus_size': True}, {'person_order': ['Anna']}, {'case_id': 'missing'},
-                       {'trace_mode': 'missing'}, {'typo': 1}, {'condition': 'missing'}):
+                       {'trace_mode': 'missing'}, {'typo': 1}, {'condition': 'missing'},
+                       {'rent_enabled': 1}, {'sti_target': True}, {'sti_target': float('nan')},
+                       {'sti_target': 0}, {'sti_target': 100_001}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 validate(change)
 
@@ -114,6 +116,26 @@ class ForwardTests(unittest.TestCase):
         self.assertTrue(any(atom.startswith('pln_stmt_') and sti > 0 for atom, sti, _, _ in first['atoms']))
         self.assertTrue(any(atom == 'Anna' and sti > 0 for atom, sti, _, _ in snapshots[1]['atoms']))
         self.assertNotEqual(run['selected_trace_sha256'], self.runs['pln_only'][1]['selected_trace_sha256'])
+
+    def test_rent_reclaims_sti_before_the_next_person_is_stimulated(self):
+        configs = {'normal_bank': {'rent_enabled': True},
+                   'rent_off': {'sti_target': 99990},
+                   'rent_on': {'sti_target': 99990, 'rent_enabled': True}}
+        results = {}
+        for name, config in configs.items():
+            path, run = execute({**config, 'max_steps': 7}, self.tmp.name, PETTA, name)
+            self.assertEqual(run['status'], 'completed', run)
+            results[name] = (run, [e for e in events(path) if e['kind'] == 'attention'])
+        off_run, off = results['rent_off']
+        on_run, on = results['rent_on']
+        self.assertEqual(off[0], on[0])
+        self.assertEqual(on[1]['person'], 'Bob')
+        self.assertAlmostEqual(on[1]['funds_sti_before_rent'], off[0]['funds_sti'])
+        self.assertAlmostEqual(on[1]['sti_rent_collected'], 4.01, places=6)
+        self.assertGreater(on[1]['actual_sti_added'], off[1]['actual_sti_added'])
+        self.assertEqual(on_run['rent_charged_batches'], 1)
+        self.assertEqual(off_run['sti_rent_collected'], 0)
+        self.assertEqual(results['normal_bank'][0]['sti_rent_collected'], 0)
 
     def test_repeat_and_timing_preserve_reasoning_and_attention(self):
         reference, ref_run = self.runs['ecan_guided']

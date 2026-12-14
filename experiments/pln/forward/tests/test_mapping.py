@@ -32,7 +32,7 @@ class MappingTests(unittest.TestCase):
                 else:
                     edges = ['(Anna (Statement9))', '(Statement9 (Anna))']
                 script += ''.join(f'!(add-atom &forwardIncident {edge})\n' for edge in edges)
-                script += '!(stimulate Anna 1)\n!(Forward.Diffuse 1)\n'
+                script += '!(stimulate Anna 1)\n!(forwardDiffuse 1)\n'
                 script += '!(trace! (MAPPING (getSti Anna) (getSti Statement9)) 0)\n'
                 path = Path(directory) / f'{intermediate}.metta'
                 path.write_text(script)

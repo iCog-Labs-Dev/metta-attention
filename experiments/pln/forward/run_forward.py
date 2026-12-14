@@ -19,14 +19,17 @@ from forward_state import fingerprint
 
 
 REPO = ROOT.parents[2]
+STARTING_STI = 100_000
+STI_TOLERANCE = 1e-6
 SELECTOR = "(BestCandidate PriorityRank () $Tasks)"
-OBSERVER = "(let $temp (Forward.Observe (Sentence $x $Ev1) $Tasks $Beliefs $derivations)"
+OBSERVER = "(let $temp (forwardObserve (Sentence $x $Ev1) $Tasks $Beliefs $derivations)"
 DEFAULT = {
     "case_id": "smokes_seed", "order_seed": 17, "condition": "ecan_guided",
     "max_steps": 100, "task_queue_size": 512, "belief_queue_size": 1024,
     "batch_size": 5, "batches_per_person": 1,
     "person_order": ["Anna", "Bob", "Edward", "Frank", "Gary", "Helen"],
     "stimulus": 1.0, "focus_size": 10, "diffusion_rounds": 1,
+    "rent_enabled": False, "sti_target": None,
     "exploration_every": 5, "trace_mode": "detailed", "timeout_seconds": 120,
 }
 
@@ -45,6 +48,11 @@ def validate(config):
         value = result[field]
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"{field} must be positive and finite")
+    if type(result["rent_enabled"]) is not bool:
+        raise ValueError("rent_enabled must be boolean")
+    target = result["sti_target"]
+    if target is not None and (type(target) not in (int, float) or not 0 < target <= STARTING_STI):
+        raise ValueError(f"sti_target must be null or a number in (0, {STARTING_STI}]")
     if result["condition"] not in ("pln_only", "ecan_shadow", "ecan_guided"):
         raise ValueError("Unknown condition")
     if result["trace_mode"] not in ("detailed", "timing"):
@@ -66,15 +74,17 @@ def adapt_library(library):
     text = library.read_text()
     if text.count(SELECTOR) != 1 or text.count(OBSERVER_ANCHOR) != 1:
         raise ValueError("PLN scheduler anchors are not unique")
-    return text.replace(SELECTOR, "(Forward.SelectTask $Tasks)").replace(OBSERVER_ANCHOR, OBSERVER)
+    return text.replace(SELECTOR, "(forwardSelectTask $Tasks)").replace(OBSERVER_ANCHOR, OBSERVER)
 
 
 def metta_config(config):
     fields = {"Condition": "condition", "MaxSteps": "max_steps", "TaskLimit": "task_queue_size",
               "BeliefLimit": "belief_queue_size", "BatchSize": "batch_size", "Stimulus": "stimulus",
-              "FocusSize": "focus_size", "DiffusionRounds": "diffusion_rounds"}
-    text = ''.join(f'(= (Forward.{name}) {config[field]})\n' for name, field in fields.items())
-    return text + f'(= (Forward.Detailed) {"True" if config["trace_mode"] == "detailed" else "False"})\n'
+              "FocusSize": "focus_size", "DiffusionRounds": "diffusion_rounds", "RentEnabled": "rent_enabled"}
+    text = ''.join(f'(= (forward{name}) {config[field]})\n' for name, field in fields.items())
+    target = config["sti_target"]
+    text += f'(= (forwardStiTarget) {"()" if target is None else target})\n'
+    return text + f'(= (forwardDetailed) {"True" if config["trace_mode"] == "detailed" else "False"})\n'
 
 
 def parse_events(text, config):
@@ -116,14 +126,31 @@ def parse_events(text, config):
     attention = [e for e in events if e["kind"] == "attention"]
     if len(attention) != (0 if config["condition"] == "pln_only" else len(batches)):
         raise ValueError("Missing attention records")
+    previous_funds = STARTING_STI
     for snapshot, start in zip(attention, starts):
         if (snapshot['batch'], snapshot['person'], snapshot['step']) != (start['batch'], start['person'], start['step_before']):
             raise ValueError('Attention assigned to the wrong batch')
         for _, sti, lti, _ in snapshot["atoms"]:
             if not all(math.isfinite(v) and v >= -1e-8 for v in (sti, lti)):
                 raise ValueError("Invalid attention values")
-        if not math.isclose(snapshot["funds_sti"] + sum(v[1] for v in snapshot["atoms"]), 100000.0, abs_tol=1e-6):
+        before_rent = snapshot["funds_sti_before_rent"]
+        collected = snapshot["sti_rent_collected"]
+        stimulus = snapshot["actual_sti_added"]
+        funds = snapshot["funds_sti"]
+        if not all(math.isfinite(v) and v >= -STI_TOLERANCE for v in (before_rent, collected, stimulus, funds)):
+            raise ValueError("Invalid STI bank transfer")
+        if collected > STI_TOLERANCE and (
+            not config["rent_enabled"] or
+            (config["sti_target"] is not None and before_rent >= config["sti_target"])
+        ):
+            raise ValueError("Unexpected STI rent collection")
+        if not (math.isclose(before_rent, previous_funds, abs_tol=STI_TOLERANCE, rel_tol=0.0)
+                and math.isclose(before_rent + collected - stimulus, funds, abs_tol=STI_TOLERANCE, rel_tol=0.0)):
+            raise ValueError("STI bank transfers do not reconcile")
+        if not math.isclose(funds + sum(v[1] for v in snapshot["atoms"]), STARTING_STI,
+                            abs_tol=STI_TOLERANCE, rel_tol=0.0):
             raise ValueError("Attention funds are not conserved")
+        previous_funds = funds
     return events
 
 
@@ -159,7 +186,7 @@ def save_tables(output, events, run):
     write_table(output / "query_results.csv", query_rows, ["run_id", "query_id", "answer_found", "answer_strength", "answer_confidence", "answer_evidence_ids", "first_answer_step", "verified_answer_status", "relevant_facts_available", "relevant_facts_selected", "relevant_facts_in_answer"])
     write_table(output / "task_trace.csv", step_rows, ["run_id", "step", "batch", "person", "statement_id", "selected_term", "selected_strength", "selected_confidence", "selected_evidence_ids", "reason", "sti", "in_focus", "task_count_before", "belief_count_before", "rule_attempt_count", "derived_sentence_count", "new_unique_derived_sentence_count"])
     write_table(output / "batches.csv", [{"run_id": run["run_id"], **e} for e in batches], ["run_id", "batch", "person", "step_before", "step_after", "requested_steps", "selected_steps", "ecan_elapsed_ms", "pln_elapsed_ms"])
-    write_table(output / "attention.csv", attention_rows, ["run_id", "batch", "person", "step", "stimulus", "actual_sti_added", "funds_sti", "registered_statements", "atom", "sti", "lti", "in_focus"])
+    write_table(output / "attention.csv", attention_rows, ["run_id", "batch", "person", "step", "stimulus", "actual_sti_added", "funds_sti_before_rent", "sti_rent_collected", "funds_sti", "registered_statements", "atom", "sti", "lti", "in_focus"])
     (output / "statements.json").write_text(json.dumps(final["statements"], indent=2) + "\n")
     (output / "final_state.json").write_text(json.dumps(final["final_state"], indent=2) + "\n")
 
@@ -192,7 +219,9 @@ def execute(config, output_root, petta=None, run_id=None):
                 "prolog": prolog_version,
                 "source_sha256": {str(p): digest(p) for p in sources}, "adapted_pln_sha256": digest(output / 'adapted_pln.metta')}
     (output / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
-    run = {"run_id": run_id, "condition": config["condition"], "case_id": config["case_id"], "trace_mode": config["trace_mode"], "max_steps": config["max_steps"], "status": "error"}
+    run = {"run_id": run_id, "condition": config["condition"], "case_id": config["case_id"],
+           "rent_enabled": config["rent_enabled"], "sti_target": config["sti_target"],
+           "trace_mode": config["trace_mode"], "max_steps": config["max_steps"], "status": "error"}
     started = time.perf_counter()
     try:
         with (output / "stdout.txt").open('w') as stdout, (output / "stderr.txt").open('w') as stderr:
@@ -217,7 +246,9 @@ def execute(config, output_root, petta=None, run_id=None):
         final = events[-1]
         batches = [e for e in events if e['kind'] == 'batch_end']
         steps = [e for e in events if e['kind'] == 'step']
+        rent = [e['sti_rent_collected'] for e in events if e['kind'] == 'attention']
         run.update(status="completed", selected_task_count=len(steps), batch_count=len(batches),
+                   sti_rent_collected=sum(rent), rent_charged_batches=sum(v > STI_TOLERANCE for v in rent),
                    pln_elapsed_ms=sum(e['pln_elapsed_ms'] for e in batches),
                    ecan_elapsed_ms=sum(e['ecan_elapsed_ms'] for e in batches),
                    stop_reason=final['stop_reason'], final_state_sha256=final['final_state_sha256'],
@@ -231,7 +262,7 @@ def execute(config, output_root, petta=None, run_id=None):
             run['status'] = 'error'
         run['error'] = str(error)
         run['total_elapsed_ms'] = (time.perf_counter() - started) * 1000
-    write_table(output / 'runs.csv', [run], ['run_id', 'condition', 'case_id', 'trace_mode', 'status', 'error', 'max_steps', 'selected_task_count', 'batch_count', 'final_task_count', 'final_belief_count', 'rule_attempt_count', 'pln_elapsed_ms', 'ecan_elapsed_ms', 'total_elapsed_ms', 'stop_reason', 'final_state_sha256', 'selected_trace_sha256'])
+    write_table(output / 'runs.csv', [run], ['run_id', 'condition', 'case_id', 'rent_enabled', 'sti_target', 'trace_mode', 'status', 'error', 'max_steps', 'selected_task_count', 'batch_count', 'final_task_count', 'final_belief_count', 'rule_attempt_count', 'sti_rent_collected', 'rent_charged_batches', 'pln_elapsed_ms', 'ecan_elapsed_ms', 'total_elapsed_ms', 'stop_reason', 'final_state_sha256', 'selected_trace_sha256'])
     return output, run
 
 

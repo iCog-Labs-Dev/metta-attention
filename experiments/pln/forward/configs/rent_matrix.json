@@ -1,0 +1,16 @@
+{
+  "case_ids": ["smokes_noise_24", "smokes_noise_96"],
+  "max_steps": [100],
+  "order_seeds": [17],
+  "person_orders": [
+    ["Anna", "Bob", "Edward", "Frank", "Gary", "Helen"],
+    ["Helen", "Gary", "Frank", "Edward", "Bob", "Anna"]
+  ],
+  "conditions": ["ecan_guided"],
+  "rent_modes": [false, true],
+  "timed_repetitions": 3,
+  "warmup": true,
+  "settings": {
+    "sti_target": 99990
+  }
+}

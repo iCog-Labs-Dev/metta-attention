@@ -25,9 +25,19 @@ class MatrixTests(unittest.TestCase):
         spec = json.loads((ROOT / 'configs/matrix.json').read_text())
         self.assertEqual(len(cells(spec)), 90)
         for change in ({'max_steps': []}, {'conditions': ['pln_only', 'pln_only']},
-                       {'settings': {'condition': 'ecan_guided'}}, {'warmup': 1}):
+                       {'settings': {'condition': 'ecan_guided'}}, {'warmup': 1},
+                       {'rent_modes': [True, True]}, {'rent_modes': [0]}, {'rent_modes': []},
+                       {'rent_modes': [False], 'settings': {'rent_enabled': True}}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 cells({**spec, **change})
+
+    def test_rent_matrix_pairs_runs_with_the_same_settings(self):
+        configs = cells(json.loads((ROOT / 'configs/rent_matrix.json').read_text()))
+        self.assertEqual(len(configs), 8)
+        for off, on in zip(configs[::2], configs[1::2]):
+            self.assertFalse(off['rent_enabled'])
+            self.assertEqual(off['sti_target'], 99990)
+            self.assertEqual({**off, 'rent_enabled': True}, on)
 
     def test_compaction_detects_lost_or_changed_rows(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -48,7 +58,8 @@ class MatrixTests(unittest.TestCase):
     def test_small_matrix_pairs_controls_and_verifies_compact_output(self):
         spec = json.loads((ROOT / 'configs/matrix.json').read_text())
         spec.update(case_ids=['smokes_noise_6'], max_steps=[7], person_orders=spec['person_orders'][:1],
-                    warmup=False, timed_repetitions=1)
+                    warmup=False, timed_repetitions=1,
+                    settings={**spec['settings'], 'rent_enabled': True, 'sti_target': 99990})
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             output = Path(directory) / 'matrix'
             summary = run_matrix(spec, output, PETTA)
@@ -56,6 +67,8 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(summary['verification']['trials']['rows'], 6)
             self.assertEqual(summary['verification']['query_results']['rows'], 30)
             self.assertEqual(summary['verification']['task_trace']['rows'], 21)
+            charges = {cell['config']['condition']: cell['observed']['rent_charged_batches'] for cell in summary['cells']}
+            self.assertEqual(charges, {'pln_only': 0, 'ecan_shadow': 1, 'ecan_guided': 1})
             self.assertEqual(len(list(output.iterdir())), 8)
             manifest = json.loads((output / 'matrix.json').read_text())
             self.assertFalse(Path(manifest['temporary_workspace']).exists())

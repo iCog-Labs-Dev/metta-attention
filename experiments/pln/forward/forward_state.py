@@ -125,10 +125,11 @@ def after(state):
     return 0
 
 
-def attention(pairs, before_funds, after_stimulus_funds, final_funds):
+def attention(pairs, before_rent, before_stimulus, after_stimulus, final_funds):
     pairs = [[atom, sti, lti, focused is True or str(focused).lower() == "true"] for atom, sti, lti, focused in pairs]
     emit("attention", batch=batch, person=current["person"], step=len(records),
-         stimulus=config["stimulus"], actual_sti_added=float(before_funds) - float(after_stimulus_funds),
+         funds_sti_before_rent=float(before_rent), sti_rent_collected=float(before_stimulus - before_rent),
+         stimulus=config["stimulus"], actual_sti_added=float(before_stimulus - after_stimulus),
          funds_sti=float(final_funds), atoms=pairs, registered_statements=len(registry))
     return 0
 

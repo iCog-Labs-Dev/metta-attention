@@ -1,4 +1,7 @@
-:- module(pln_state_snapshot, ['Baseline.Canonical'/2]).
+:- module(pln_state_snapshot, ['Baseline.Canonical'/2, canonicalSnapshot/2]).
+
+canonicalSnapshot(Value, Canonical) :-
+    'Baseline.Canonical'(Value, Canonical).
 
 'Baseline.Canonical'(Value, Canonical) :-
     copy_term(Value, Copy),
