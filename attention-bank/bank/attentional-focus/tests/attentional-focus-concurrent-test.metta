@@ -92,3 +92,30 @@
             (checkConcurrentFocus (- $rounds 1)))))
 
 !(checkConcurrentFocus 10)
+
+!(updateAttentionParam FUNDS_STI 2000.0)
+!(updateAttentionParam FUNDS_LTI 2000.0)
+
+(= (checkConcurrentBankUpdates $rounds)
+    (if (== $rounds 0)
+        ()
+        (let* (
+            ($debits (map-atom (A B C D) (|-> ($atom) (setAv $atom (2 2 0)))))
+            ($credits (map-atom (E F G H) (|-> ($atom) (setAv $atom (0 0 0)))))
+            ($writes (collapse (hyperpose (
+                (setAv A (1 1 0))
+                (setAv B (1 1 0))
+                (setAv C (1 1 0))
+                (setAv D (1 1 0))
+                (setStis E 1)
+                (setStis F 1)
+                (setStis G 1)
+                (setStis H 1)
+            ))))
+            ($sti (test (map-atom (A B C D E F G H) getSti) (1 1 1 1 1 1 1 1)))
+            ($lti (test (map-atom (A B C D E F G H) getLti) (1 1 1 1 0 0 0 0)))
+            ($stiFunds (test (collapse (getAttentionParam FUNDS_STI)) (1992.0)))
+            ($ltiFunds (test (collapse (getAttentionParam FUNDS_LTI)) (1996.0))))
+            (checkConcurrentBankUpdates (- $rounds 1)))))
+
+!(checkConcurrentBankUpdates 5)
