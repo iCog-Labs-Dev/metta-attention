@@ -14,6 +14,9 @@
 
 ; (: setAv (-> Atom (Number Number Number) Atom))
 (= (setAv $pattern ($sti $lti $vlti))
+    (with_mutex attention_bank_mutex (setAvLocked $pattern $sti $lti $vlti)))
+
+(= (setAvLocked $pattern $sti $lti $vlti)
     (let* (
         ($oldSti (getSti $pattern))
         ($oldLti (getLti $pattern))
