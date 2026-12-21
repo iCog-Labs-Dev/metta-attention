@@ -1,0 +1,23 @@
+{
+  "case_ids": ["smokes_seed", "smokes_rules_only", "smokes_noise_6", "smokes_noise_24", "smokes_noise_96"],
+  "max_steps": [10, 100, 500],
+  "order_seeds": [17],
+  "person_orders": [
+    ["Anna", "Bob", "Edward", "Frank", "Gary", "Helen"],
+    ["Helen", "Gary", "Frank", "Edward", "Bob", "Anna"]
+  ],
+  "conditions": ["pln_only", "ecan_shadow", "ecan_guided"],
+  "timed_repetitions": 3,
+  "warmup": true,
+  "settings": {
+    "task_queue_size": 512,
+    "belief_queue_size": 1024,
+    "batch_size": 5,
+    "batches_per_person": 1,
+    "stimulus": 1.0,
+    "focus_size": 10,
+    "diffusion_rounds": 1,
+    "exploration_every": 5,
+    "timeout_seconds": 120
+  }
+}
