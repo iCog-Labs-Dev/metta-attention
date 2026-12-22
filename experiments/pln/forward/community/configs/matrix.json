@@ -1,0 +1,22 @@
+{
+  "case_ids": ["smokes_seed", "smokes_rules_only", "smokes_noise_6", "smokes_noise_24", "smokes_noise_96"],
+  "max_steps": [100],
+  "order_seeds": [17],
+  "person_orders": [
+    ["Anna", "Bob", "Edward", "Frank", "Gary", "Helen"],
+    ["Helen", "Gary", "Frank", "Edward", "Bob", "Anna"]
+  ],
+  "conditions": ["pln_only", "ecan_guided"],
+  "group_shuffle_seeds": [null, 17, 41],
+  "timed_repetitions": 3,
+  "warmup": true,
+  "settings": {
+    "stimulation_unit": "friendship_group",
+    "batch_size": 5,
+    "batches_per_person": 1,
+    "stimulus": 1.0,
+    "focus_size": 10,
+    "diffusion_rounds": 1,
+    "rent_enabled": false
+  }
+}

@@ -11,7 +11,7 @@ import sys
 import tempfile
 from uuid import uuid4
 
-from run_forward import DEFAULT, REPO, ROOT, execute, validate
+from run_forward import DEFAULT, REPO, ROOT, execute, output_root_for, validate
 
 
 TABLES = ('runs', 'query_results', 'task_trace', 'batches', 'attention')
@@ -29,8 +29,8 @@ def read_rows(path):
 def cells(spec):
     fields = {'case_ids', 'max_steps', 'order_seeds', 'person_orders', 'conditions',
               'timed_repetitions', 'warmup', 'settings'}
-    if fields - set(spec) or set(spec) - fields - {'rent_modes'}:
-        raise ValueError(f'Matrix requires {sorted(fields)} with optional rent_modes')
+    if fields - set(spec) or set(spec) - fields - {'rent_modes', 'group_shuffle_seeds'}:
+        raise ValueError(f'Matrix requires {sorted(fields)} with optional rent_modes and group_shuffle_seeds')
     if type(spec['timed_repetitions']) is not int or spec['timed_repetitions'] < 1 or type(spec['warmup']) is not bool:
         raise ValueError('A matrix requires positive timed_repetitions and boolean warmup')
     axes = ('case_ids', 'max_steps', 'order_seeds', 'person_orders', 'conditions')
@@ -39,13 +39,23 @@ def cells(spec):
         if not isinstance(values, list) or not values or len({canonical(v) for v in values}) != len(values):
             raise ValueError(f'{axis} must be a nonempty list with unique entries')
     permitted = set(DEFAULT) - {'case_id', 'max_steps', 'order_seed', 'person_order', 'condition', 'trace_mode'}
+    if not isinstance(spec['settings'], dict):
+        raise ValueError('Matrix settings must be an object')
     rent_modes = spec.get('rent_modes', [None])
+    shuffle_seeds = spec.get('group_shuffle_seeds', [None])
+    if 'group_shuffle_seeds' in spec:
+        permitted.remove('group_shuffle_seed')
+        if (not isinstance(shuffle_seeds, list) or not shuffle_seeds or
+                any(seed is not None and type(seed) is not int for seed in shuffle_seeds) or
+                len(set(shuffle_seeds)) != len(shuffle_seeds) or
+                spec['settings'].get('stimulation_unit') != 'friendship_group'):
+            raise ValueError('group_shuffle_seeds requires distinct integer or null seeds and friendship_group stimulation')
     if 'rent_modes' in spec:
         permitted.remove('rent_enabled')
         if (not isinstance(rent_modes, list) or not rent_modes or
                 any(type(mode) is not bool for mode in rent_modes) or len(set(rent_modes)) != len(rent_modes)):
             raise ValueError('rent_modes must be a nonempty list of distinct booleans')
-    if not isinstance(spec['settings'], dict) or set(spec['settings']) - permitted:
+    if set(spec['settings']) - permitted:
         raise ValueError('Matrix settings cannot override its axes or trace mode')
     result = []
     for case, budget, seed, order, condition, rent in itertools.product(*(spec[a] for a in axes), rent_modes):
@@ -53,8 +63,13 @@ def cells(spec):
                   'person_order': order, 'condition': condition, 'trace_mode': 'detailed'}
         if rent is not None:
             config['rent_enabled'] = rent
-        validate(config)
-        result.append(config)
+        seeds = shuffle_seeds[:1] if condition == 'pln_only' else shuffle_seeds
+        for shuffle_seed in seeds:
+            cell = dict(config)
+            if 'group_shuffle_seeds' in spec:
+                cell['group_shuffle_seed'] = shuffle_seed
+            validate(cell)
+            result.append(cell)
     return result
 
 
@@ -133,7 +148,7 @@ def run_matrix(spec, output, petta):
                 'temporary_workspace': str(workspace), 'status': 'running',
                 'created_utc': datetime.now(timezone.utc).isoformat(),
                 'agents': ['AFImportanceDiffusionAgent'],
-                'sequence': ['register statements', 'stimulate person', 'AF diffusion', 'PLN batch'],
+                'sequence': ['register statements', 'stimulate scheduled members', 'AF diffusion', 'PLN batch'],
                 'timing_scope': 'Fresh-process launch through validated result parsing; includes ECAN, instrumentation and imports, excludes CSV writing and input preparation.'}
     if any(config.get('rent_enabled') and config['condition'] != 'pln_only' for config in configurations):
         manifest['agents'].append('AFRentCollectionAgent2')
@@ -175,7 +190,7 @@ def run_matrix(spec, output, petta):
                     observed = run
                     observed_answers = read_rows(path / 'query_results.csv')
                     if config['condition'] in ('pln_only', 'ecan_shadow'):
-                        control_key = canonical({k: v for k, v in config.items() if k != 'condition'})
+                        control_key = canonical({k: v for k, v in config.items() if k not in ('condition', 'group_shuffle_seed')})
                         if control_key in controls and controls[control_key] != signature:
                             raise ValueError('ECAN shadow changed PLN reasoning')
                         controls[control_key] = signature
@@ -212,14 +227,15 @@ def run_matrix(spec, output, petta):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Compare person-by-person attention with matched PLN controls')
-    parser.add_argument('--config', type=Path, default=ROOT / 'configs/matrix.json')
+    parser = argparse.ArgumentParser(description='Compare scheduled forward attention with matched PLN controls')
+    parser.add_argument('--config', type=Path, default=ROOT / 'person/configs/matrix.json')
     parser.add_argument('--petta', type=Path, default=REPO.parent / 'PeTTa')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
-    output = args.output or REPO / 'experiments/output/pln/forward' / ('matrix_' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '_' + uuid4().hex[:8])
     try:
-        run_matrix(json.loads(args.config.read_text()), output, args.petta)
+        spec = json.loads(args.config.read_text())
+        output = args.output or output_root_for(spec['settings']) / ('matrix_' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '_' + uuid4().hex[:8])
+        run_matrix(spec, output, args.petta)
     except (ValueError, OSError, KeyError, TypeError) as error:
         parser.exit(1, f'{error}\n')
     print(output)
