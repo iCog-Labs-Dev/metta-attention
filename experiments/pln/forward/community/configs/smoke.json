@@ -1,0 +1,8 @@
+{
+  "stimulation_unit": "friendship_group",
+  "case_id": "smokes_seed",
+  "condition": "ecan_guided",
+  "max_steps": 10,
+  "batch_size": 5,
+  "stimulus": 1.0
+}

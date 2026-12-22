@@ -82,11 +82,12 @@ def initial(state):
 def begin_batch():
     global batch, current
     batch += 1
-    schedule_index = ((batch - 1) // config["batches_per_person"]) % len(config["person_order"])
-    person = config["person_order"][schedule_index]
-    current = {"batch": batch, "person": person, "step_before": len(records)}
+    schedule = config["schedule"]
+    members = schedule[((batch - 1) // config["batches_per_person"]) % len(schedule)]
+    current = {"batch": batch, "members": members, "person": members[0] if len(members) == 1 else None,
+               "step_before": len(records)}
     emit("batch_begin", **current)
-    return person
+    return members
 
 
 def explore():
@@ -125,9 +126,10 @@ def after(state):
     return 0
 
 
-def attention(pairs, before_rent, before_stimulus, after_stimulus, final_funds):
+def attention(pairs, before_rent, before_stimulus, after_stimulus, final_funds, share):
     pairs = [[atom, sti, lti, focused is True or str(focused).lower() == "true"] for atom, sti, lti, focused in pairs]
-    emit("attention", batch=batch, person=current["person"], step=len(records),
+    emit("attention", batch=batch, person=current["person"], members=current["members"],
+         stimulus_per_member=float(share), step=len(records),
          funds_sti_before_rent=float(before_rent), sti_rent_collected=float(before_stimulus - before_rent),
          stimulus=config["stimulus"], actual_sti_added=float(before_stimulus - after_stimulus),
          funds_sti=float(final_funds), atoms=pairs, registered_statements=len(registry))
