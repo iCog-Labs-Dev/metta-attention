@@ -2,6 +2,8 @@
 
 This experiment stimulates Smokes people individually or in scheduled groups. ECAN's attentional focus (AF) helps prioritize pending PLN statements. The controller carries reasoning and attention across batches. Evaluation questions are used to measure when answers appear.
 
+The [forward inference report](REPORT.md) compares answer timing, evidence, reasoning work, and runtime across individual, friendship-group, and shuffled-group stimulation.
+
 Focus replacement affects the comparison. On `fluid-main`, admitting a stronger atom can evict several entries tied at minimum STI and leave focus slots empty. [PR #260](https://github.com/iCog-Labs-Dev/metta-attention/pull/260) corrected this behavior on `main`. The experiment records the focus implementation's source hash with its results.
 
 The default profile uses the existing attention bank and `AFImportanceDiffusionAgent`. The optional rent profile adds `AFRentCollectionAgent2` to the same batch loop.
