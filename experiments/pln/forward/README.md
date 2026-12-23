@@ -1,6 +1,8 @@
-# Person-by-person ECAN–PLN forward experiment
+# ECAN–PLN forward stimulation
 
-This experiment stimulates one Smokes person at a time and uses ECAN's attentional focus (AF) to prioritize pending PLN statements. It continues the same reasoning and attention state across batches. Questions measure the answers; they do not choose whom to stimulate or which statement to select.
+This experiment stimulates Smokes people individually or in scheduled groups. ECAN's attentional focus (AF) helps prioritize pending PLN statements. The controller carries reasoning and attention across batches. Evaluation questions are used to measure when answers appear.
+
+The [forward inference report](REPORT.md) compares answer timing, evidence, reasoning work, and runtime across individual, friendship-group, and shuffled-group stimulation.
 
 Focus replacement affects the comparison. On `fluid-main`, admitting a stronger atom can evict several entries tied at minimum STI and leave focus slots empty. [PR #260](https://github.com/iCog-Labs-Dev/metta-attention/pull/260) corrected this behavior on `main`. The experiment records the focus implementation's source hash with its results.
 
@@ -25,10 +27,22 @@ python3 experiments/pln/forward/run_matrix.py
 Run the paired rent comparison for 24 and 96 distractors in both person orders:
 
 ```bash
-python3 experiments/pln/forward/run_matrix.py --config experiments/pln/forward/configs/rent_matrix.json
+python3 experiments/pln/forward/run_matrix.py --config experiments/pln/forward/person/configs/rent_matrix.json
 ```
 
-Each command creates a new directory under `experiments/output/pln/forward/`. Single runs accept `--output-root` and `--run-id`; matrices accept `--output`. Existing destinations are refused. Generated data is ignored by Git.
+To see both friendship groups take a turn in a single ten-step run, use
+
+```bash
+python3 experiments/pln/forward/run_forward.py --config experiments/pln/forward/community/configs/smoke.json
+```
+
+To compare friendship groups, shuffled groups, and PLN alone, use
+
+```bash
+python3 experiments/pln/forward/run_matrix.py --config experiments/pln/forward/community/configs/matrix.json
+```
+
+Individual runs and matrices go to `experiments/output/pln/forward/person/`. Friendship-group and shuffled-group runs and matrices go to `experiments/output/pln/forward/community/`. The configuration selects the destination, even if you rename the config file. Single runs accept `--output-root` and `--run-id`; matrices accept `--output`. Existing destinations are refused. Generated data is ignored by Git.
 
 Run tests:
 
@@ -42,9 +56,11 @@ Tests use temporary directories. Set `PETTA_PATH` for a nondefault checkout. PeT
 
 | File | Responsibility and caller |
 | --- | --- |
-| `configs/smoke.json` | Settings for one guided session; read by `run_forward.py` |
-| `configs/matrix.json` | Cases, budgets, orders, controls, and repetitions; read by `run_matrix.py` |
-| `configs/rent_matrix.json` | Paired guided runs with rent on and off and a shared STI bank target |
+| `person/configs/smoke.json` | Settings for one guided session; read by `run_forward.py` |
+| `person/configs/matrix.json` | Cases, budgets, orders, controls, and repetitions; read by `run_matrix.py` |
+| `person/configs/rent_matrix.json` | Paired guided runs with rent on and off and a shared STI bank target |
+| `community/configs/smoke.json`, `community/configs/matrix.json` | Single-run and matrix settings for group stimulation |
+| `community/schedule.py` | Builds friendship and size-matched shuffled groups from the prepared case |
 | `prepare_case.py` | Reuses the baseline case builder and records source hashes and the person-to-input-evidence index; called by `run_forward.execute()` |
 | `run_forward.py` | Checks configuration and library version, prepares input and a local PLN adapter, launches PeTTa, validates its events, and writes CSV files |
 | `experiment.metta` | Permanent PeTTa entry point; imports the generated case/configuration/PLN adapter, initializes ECAN parameters, and starts the controller |
@@ -53,6 +69,8 @@ Tests use temporary directories. Set `PETTA_PATH` for a nondefault checkout. PeT
 | `forward_state.py` | Python bookkeeping called from MeTTa: stable statement IDs, person membership, fixed schedule, evaluation, and structured output |
 | `run_matrix.py` | Runs matched trials, checks repeatability and controls, collects compact output, and verifies it before cleaning its temporary workspace |
 | `tests/` | Real PeTTa integration checks and checks for mapping, configuration, provenance, output validation, and preservation |
+
+Both profiles use the forward runners, MeTTa controller, diffusion agent, PLN selector, and CSV writers in this directory. The individual profile schedules one member at a time. The community profile supplies a list of members for the same batch loop. The original `configs/` path still points to `person/configs/`.
 
 The experiment disables the legacy `write_csv_wrapper` hook and records its own attention snapshots, so ECAN updates do not overwrite the existing experiment logger's files.
 
@@ -90,7 +108,7 @@ The order is always:
 
 1. Register statements from the continuing PLN state.
 2. Check STI rent on attention carried over from earlier batches when rent is enabled.
-3. Stimulate the scheduled person through the attention bank.
+3. Divide the batch stimulus equally among scheduled members and stimulate each through the attention bank.
 4. Finish the configured AF diffusion rounds.
 5. Record attention, then execute the bounded PLN batch.
 6. Preserve state and advance the schedule.
@@ -102,6 +120,21 @@ This profile sets `TOPK=1.0` so all current AF sources can diffuse, and `HEBBIAN
 For a single run, use `"rent_enabled": true` to check rent at each batch boundary. `sti_target` overrides the bank's STI target for that run. Its default, `null`, uses ECAN's target of 10,000. The bank starts with 100,000 STI, so the default visits in the matrix cannot spend enough STI to trigger rent. The rent matrix compares `rent_modes: [false, true]` at a shared target of 99,990. That target lets the first few stimuli create a shortfall. Both conditions receive the same configured stimulus, while the bank's wage mechanism can pay different amounts after rent. Use `actual_sti_added` to measure that effect.
 
 The default schedule is Anna, Bob, Edward, Frank, Gary, Helen, repeated as necessary. Each receives one batch of five selections before the next person. Switching stops the previous person's recurring stimulus but does not erase their importance. The stimulus is 1 per batch; ECAN's wage mechanism determines the STI supplied. Record `actual_sti_added` rather than interpreting stimulus units as STI. The current defaults initially convert 1 stimulus into 20 STI.
+
+### Friendship-group schedule
+
+With `stimulation_unit` set to `friendship_group`, the runner builds an undirected graph from positive-strength friendship facts between named people in the initial case. Each connected component becomes one group. An isolated person gets a turn alone. This simple definition works for the two disconnected groups in Smokes. A graph connecting every person would yield a single group under this policy.
+
+| Turn in the default order | Members | Requested stimulus per person |
+| --- | --- | ---: |
+| First | Anna, Bob, Edward, Frank | 0.25 |
+| Second | Gary, Helen | 0.50 |
+
+Gary's friendship statement about Frank has strength zero. It stays available to PLN and both people remain linked to that statement for diffusion. It contributes no edge to the graph used to choose groups. Distractor hobbies also remain available to PLN and diffusion.
+
+With the supplied settings, the controller stimulates each member once in stable order, diffuses once, then gives PLN up to five selections. The existing `batches_per_person` setting specifies how many consecutive batches the scheduled person or group receives. A switch changes who receives fresh stimulus and preserves earlier reasoning and attention. Every batch requests 1.0 unit. The bank calculates wages at each payment, so actual STI can vary.
+
+The group matrix uses the five baseline cases, a 100-selection limit, both group starting orders, and input-order seed 17. For each case and order it runs PLN alone, guided selection using the friendship groups, and guided selection with two shuffled partitions (seeds 17 and 41). Each shuffle preserves the group sizes and the slot in which each size is stimulated. Reversing the schedule reverses the same partition. The matrix has 40 cells and 200 trials including warm-ups and repetitions. Compare friendship and shuffled groups at the same starting order to test whether friendship membership helps. Two shuffles are controls for this small case and provide limited coverage of possible partitions.
 
 An eligible focused statement must be both in ECAN's actual AF and have positive STI. This avoids treating a zero-STI AF entry as an attention recommendation. The experiment does not replace ECAN's focus maintenance with a global top-k sort.
 
@@ -139,10 +172,12 @@ A single run preserves its generated inputs, settings, stdout/stderr, final stat
 | `runs.csv` | One row per trial: condition/case/budget, status, total selections, remaining tasks/beliefs, dispatcher calls, batch count, rent settings and totals, timings, stop reason, and state/trace fingerprints |
 | `query_results.csv` | Five answers per trial: availability, strength/confidence, evidence IDs, first-answer step in observed runs, and annotated-evidence coverage |
 | `task_trace.csv` | Observed selections: cumulative step/batch/person, selected sentence and evidence, STI/AF status, selection reason, buffer sizes, dispatcher calls, and generated sentence counts |
-| `batches.csv` | Observed batch boundaries, scheduled person, requested versus actual selections, attention-update time, and PLN-loop time |
+| `batches.csv` | Observed batch boundaries, scheduled `members`, requested versus actual selections, attention-update time, and PLN-loop time. Join task rows by `run_id` and `batch` to identify the group |
 | `attention.csv` | Observed attention snapshots after diffusion: per-atom STI/LTI and actual AF membership, supplied stimulus, actual STI supplied, bank funds before rent and after diffusion, STI reclaimed by rent, and registered-statement count |
 
 Run IDs are unique within their output directory. Include the matrix directory when combining records from separate collections.
+
+For group runs, `settings.json` (single run) and `trials.jsonl` (matrix) contain the full resolved schedule. In `attention.csv`, `stimulus_per_member` is the requested share and `actual_sti_added` is the total bank payment for the batch. Both values repeat on each atom row. The `person` column identifies a singleton turn and is empty for multi-person groups.
 
 `attention.csv` repeats the rent paid for each atom row in the batch. Use one row per batch to total rent, or read `sti_rent_collected` from `runs.csv`.
 
@@ -172,4 +207,4 @@ Total runtime starts immediately before launching PeTTa and ends after parsing a
 
 Person membership alone cannot distinguish Anna's relevant medical relationships from Anna's irrelevant hobbies. Diffusion may spread attention to both. General rules have no direct person anchor; focus is bounded; retained processed statements compete for importance; and premise scans remain unrestricted. Any of these can make guided reasoning slower or delay an answer. Report those outcomes alongside improvements.
 
-The main comparison uses a five-step batch, one diffusion round, AF capacity 10, and one exploration slot in five. The results describe this configuration. Community grouping, random-group comparisons, backward search, new-evidence injection, strict filtering, and Hebbian learning remain separate studies.
+The main comparison uses a five-step batch, one diffusion round, AF capacity 10, and one exploration slot in five. The results describe this configuration. Backward search, new-evidence injection, strict filtering, and Hebbian learning remain separate studies.

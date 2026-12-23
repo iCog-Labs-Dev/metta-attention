@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 import forward_state
 from run_forward import BASELINE, REPO, adapt_library, execute, parse_events, validate
 from run_baseline import execute as baseline_execute, normalize
+from community.schedule import group_schedule
 
 
 PETTA = Path(os.environ.get('PETTA_PATH', REPO.parent / 'PeTTa'))
@@ -30,6 +31,33 @@ def events(path):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_groups_follow_only_ground_positive_friendships(self):
+        people = ['A', 'B', 'C', 'D']
+        terms = [
+            (['Inheritance', ['Product', 'B', 'A'], 'friend'], 1),
+            (['Inheritance', ['Product', 'B', 'C'], 'friend'], 0),
+            (['Inheritance', ['Product', 'B', 'D'], 'colleague'], 1),
+            (['Implication', 'x', ['Inheritance', ['Product', 'C', 'D'], 'friend']], 1),
+        ]
+        facts = [['Sentence', [term, ['stv', strength, 0.9]], [i]] for i, (term, strength) in enumerate(terms)]
+        self.assertEqual(group_schedule(facts, people, people, None), [['A', 'B'], ['C'], ['D']])
+
+    def test_group_schedules_preserve_sizes_and_reverse_the_same_groups(self):
+        config = {'stimulation_unit': 'friendship_group'}
+        real = [['Anna', 'Bob', 'Edward', 'Frank'], ['Gary', 'Helen']]
+        people = real[0] + real[1]
+        schedules = []
+        for seed in (None, 17, 41):
+            profile = {**config, 'group_shuffle_seed': seed}
+            schedule = validate(profile)['schedule']
+            self.assertEqual(sorted(sum(schedule, [])), sorted(people))
+            self.assertEqual(list(map(len, schedule)), [4, 2])
+            self.assertEqual(validate({**profile, 'person_order': people[::-1]})['schedule'], schedule[::-1])
+            self.assertEqual(validate({**profile, 'case_id': 'smokes_noise_96', 'order_seed': 41})['schedule'], schedule)
+            schedules.append(schedule)
+        self.assertEqual(schedules[0], real)
+        self.assertEqual(len({json.dumps(s) for s in schedules}), 3)
+
     def test_invalid_configuration(self):
         for change in ({'batch_size': 0}, {'exploration_every': 1}, {'stimulus': float('nan')},
                        {'focus_size': True}, {'person_order': ['Anna']}, {'case_id': 'missing'},
@@ -116,6 +144,23 @@ class ForwardTests(unittest.TestCase):
         self.assertTrue(any(atom.startswith('pln_stmt_') and sti > 0 for atom, sti, _, _ in first['atoms']))
         self.assertTrue(any(atom == 'Anna' and sti > 0 for atom, sti, _, _ in snapshots[1]['atoms']))
         self.assertNotEqual(run['selected_trace_sha256'], self.runs['pln_only'][1]['selected_trace_sha256'])
+
+    def test_group_stimulus_reaches_each_member_then_rotates(self):
+        config = {'stimulation_unit': 'friendship_group', 'max_steps': 5, 'batch_size': 2,
+                  'diffusion_rounds': 0, 'batches_per_person': 2}
+        path, run = execute(config, self.tmp.name, PETTA, 'group_wages')
+        self.assertEqual(run['status'], 'completed', run)
+        first, second, third = [e for e in events(path) if e['kind'] == 'attention']
+        self.assertEqual([e['members'] for e in (first, second, third)],
+                         [['Anna', 'Bob', 'Edward', 'Frank']] * 2 + [['Gary', 'Helen']])
+        self.assertEqual([e['stimulus_per_member'] for e in (first, second, third)], [0.25, 0.25, 0.5])
+        previous = {}
+        for e in (first, second, third):
+            current = {atom: sti for atom, sti, _, _ in e['atoms']}
+            increases = {atom for atom, value in current.items() if value > previous.get(atom, 0)}
+            self.assertEqual(increases, set(e['members']))
+            self.assertAlmostEqual(sum(current.values()) - sum(previous.values()), e['actual_sti_added'])
+            previous = current
 
     def test_rent_reclaims_sti_before_the_next_person_is_stimulated(self):
         configs = {'normal_bank': {'rent_enabled': True},

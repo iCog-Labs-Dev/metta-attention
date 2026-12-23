@@ -57,8 +57,8 @@
    (let ($tasks $beliefs) $state
       (if (or (<= $remaining 0) (== $tasks ()))
          $state
-         (let* (($person (py-call (forward_state.begin_batch)))
-                ($ecanTime (once (forwardUpdateAttention $state $person)))
+         (let* (($members (py-call (forward_state.begin_batch)))
+                ($ecanTime (once (forwardUpdateAttention $state $members)))
                 ($budget (min $remaining (forwardBatchSize)))
                 ($start (current-time))
                 ($next (forwardSteps $state $budget))

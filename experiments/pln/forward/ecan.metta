@@ -36,7 +36,14 @@
       (let $_run (collapse (AFImportanceDiffusionAgent-Run &forwardIncident (TypeSpace)))
          (forwardDiffuse (- $rounds 1)))))
 
-(= (forwardUpdateAttention $state $person)
+(= (forwardStimulateMembers $members $share)
+   (if (== $members ())
+      ()
+      (let* ((($person $tail) (decons-atom $members))
+             ($_pay (stimulate $person $share)))
+         (forwardStimulateMembers $tail $share))))
+
+(= (forwardUpdateAttention $state $members)
    (if (== (forwardCondition) pln_only)
       0.0
       (let* (($start (current-time))
@@ -44,9 +51,10 @@
              ($beforeRent (getAttentionParam FUNDS_STI))
              ($_rent (if (forwardRentEnabled) (AFRentCollectionAgent2-run) ()))
              ($before (getAttentionParam FUNDS_STI))
-             ($_stimulate (stimulate $person (forwardStimulus)))
+             ($share (/ (forwardStimulus) (size-atom $members)))
+             ($_stimulate (forwardStimulateMembers $members $share))
              ($after (getAttentionParam FUNDS_STI))
              ($_diffuse (forwardDiffuse (forwardDiffusionRounds)))
              ($end (current-time))
-             ($_record (py-call (forward_state.attention (forwardAttentionPairs) $beforeRent $before $after (getAttentionParam FUNDS_STI)))))
+             ($_record (py-call (forward_state.attention (forwardAttentionPairs) $beforeRent $before $after (getAttentionParam FUNDS_STI) $share))))
          (* 1000.0 (- $end $start)))))
